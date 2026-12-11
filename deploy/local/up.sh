@@ -72,6 +72,60 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 require_toolchain docker kind kubectl helm jq openssl
 
+# ---- host gateway ports ------------------------------------------------------
+# kind-config.yaml publishes :443 and :80 on a worker. On 11 Dec 2026 a hosted
+# runner had :443 taken at the moment kind started its nodes, docker refused the
+# worker ("address already in use") and the cutover died 14s in (B43.63). So
+# wait for the ports, name whoever holds them, and try the create again.
+GATEWAY_HOST_PORTS="443 80"
+
+# Prints the listeners on the given host ports; empty output = all free.
+host_port_holders() {
+  local p
+  for p in "$@"; do
+    if command -v ss >/dev/null 2>&1; then
+      sudo -n ss -Hltnp "sport = :$p" 2>/dev/null || ss -Hltn "sport = :$p" 2>/dev/null || true
+    elif command -v lsof >/dev/null 2>&1; then
+      lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | sed 1d || true
+    fi
+    docker ps --filter "publish=$p" --format "container {{.Names}} publishes {{.Ports}}" 2>/dev/null || true
+  done
+}
+
+# Waits up to $1 seconds for the gateway host ports to be free.
+wait_host_ports_free() {
+  local secs="$1" i held
+  for ((i=0; i<secs; i+=5)); do
+    held="$(host_port_holders $GATEWAY_HOST_PORTS)"
+    [ -z "$held" ] && return 0
+    [ "$i" = 0 ] && { warn "host ports ($GATEWAY_HOST_PORTS) busy — waiting up to ${secs}s:"; printf '%s\n' "$held" >&2; }
+    sleep 5
+  done
+  warn "host ports ($GATEWAY_HOST_PORTS) still busy after ${secs}s:"; host_port_holders $GATEWAY_HOST_PORTS >&2
+  return 1
+}
+
+kind_create_cluster() {
+  local attempt
+  for attempt in 1 2 3; do
+    wait_host_ports_free 60 || true
+    # NB: kept array-free for bash 3.2 (macOS default) — an empty "${arr[@]}"
+    # trips `set -u` there.
+    if [ -n "$KIND_NODE_IMAGE" ]; then
+      kind create cluster --name "$CLUSTER_NAME" \
+        --config "$LOCAL_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE" && return 0
+    else
+      kind create cluster --name "$CLUSTER_NAME" \
+        --config "$LOCAL_DIR/kind-config.yaml" && return 0
+    fi
+    warn "kind create failed (attempt $attempt of 3); listeners on $GATEWAY_HOST_PORTS:"
+    host_port_holders $GATEWAY_HOST_PORTS >&2
+    kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true
+    sleep 10
+  done
+  return 1
+}
+
 # ---- Phase 1 — cluster + Calico ---------------------------------------------
 phase1_cluster() {
   section "PHASE 1 — kind cluster '$CLUSTER_NAME' (default CNI disabled) + Calico"
@@ -79,15 +133,7 @@ phase1_cluster() {
   if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
     log "cluster '$CLUSTER_NAME' already exists — reusing"
   else
-    # NB: kept array-free for bash 3.2 (macOS default) — an empty "${arr[@]}"
-    # trips `set -u` there.
-    if [ -n "$KIND_NODE_IMAGE" ]; then
-      kind create cluster --name "$CLUSTER_NAME" \
-        --config "$LOCAL_DIR/kind-config.yaml" --image "$KIND_NODE_IMAGE"
-    else
-      kind create cluster --name "$CLUSTER_NAME" \
-        --config "$LOCAL_DIR/kind-config.yaml"
-    fi
+    kind_create_cluster || die "kind could not create '$CLUSTER_NAME' (see the port holders above)"
     ok "cluster created"
   fi
   k version --request-timeout=10s >/dev/null 2>&1 || k cluster-info >/dev/null \
