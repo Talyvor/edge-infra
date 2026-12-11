@@ -43,7 +43,7 @@ FROM ${BUILD_MODE}-source AS source
 
 
 # ---- runtime ----------------------------------------------------------
-FROM gcr.io/distroless/cc:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM gcr.io/distroless/cc:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=source /auth-service /auth-service
 USER nonroot:nonroot
 EXPOSE 50051 9090

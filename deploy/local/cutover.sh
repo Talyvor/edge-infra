@@ -43,7 +43,7 @@ PIN="$(sed -n 's/^  tag: "\([0-9a-f]\{40\}\)".*/\1/p' "$REPO_ROOT/deploy/helm/ed
 PIN_TAG="pin-${PIN:0:7}"
 # The pin's own Dockerfile hard-codes GOARCH=amd64; build its source with the same
 # Go base image main's Dockerfile uses, for whatever arch the kind nodes are.
-PIN_GO_IMAGE="${PIN_GO_IMAGE:-golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf}"
+PIN_GO_IMAGE="${PIN_GO_IMAGE:-golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968}"
 
 # The admin READ API is off in every overlay; the cutover turns it on so each
 # check can ask the control plane what it is actually running.
