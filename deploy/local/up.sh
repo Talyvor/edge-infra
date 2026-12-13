@@ -77,16 +77,25 @@ require_toolchain docker kind kubectl helm jq openssl
 # runner had :443 taken at the moment kind started its nodes, docker refused the
 # worker ("address already in use") and the cutover died 14s in (B43.63). So
 # wait for the ports, name whoever holds them, and try the create again.
+# kind publishes them on 127.0.0.1 only (B43.66), so only a listener on
+# 127.0.0.1 or on every address is in the way: the runner's outbound-proxy on
+# 127.0.0.2:443 is not.
 GATEWAY_HOST_PORTS="443 80"
 
-# Prints the listeners on the given host ports; empty output = all free.
+# Keeps the listener lines whose local address is 127.0.0.1 or a wildcard.
+blocking_listeners() {
+  grep -E '(^|[[:space:]])(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]|\[::ffff:127\.0\.0\.1\]):[0-9]+[[:space:]]' || true
+}
+
+# Prints the listeners that would stop kind publishing the given host ports;
+# empty output = all free.
 host_port_holders() {
   local p
   for p in "$@"; do
     if command -v ss >/dev/null 2>&1; then
-      sudo -n ss -Hltnp "sport = :$p" 2>/dev/null || ss -Hltn "sport = :$p" 2>/dev/null || true
+      { sudo -n ss -Hltnp "sport = :$p" 2>/dev/null || ss -Hltn "sport = :$p" 2>/dev/null || true; } | blocking_listeners
     elif command -v lsof >/dev/null 2>&1; then
-      lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | sed 1d || true
+      lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | sed 1d | blocking_listeners
     fi
     docker ps --filter "publish=$p" --format "container {{.Names}} publishes {{.Ports}}" 2>/dev/null || true
   done

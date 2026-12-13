@@ -21,11 +21,17 @@ nodes:
     # localhost:443 reaches THIS node's edge-proxy (Envoy runs hostNetwork+hostPort
     # 443/80). edge-proxy is a DaemonSet with no control-plane toleration, so it
     # schedules onto the workers — we pin the routable one here.
+    # Published on 127.0.0.1 only (B43.66): kind's default 0.0.0.0 cannot bind
+    # while ANY address holds the port, and GitHub's hosted runners keep an
+    # outbound-proxy on 127.0.0.2:443 for the whole job. Every host-side check
+    # already goes to 127.0.0.1.
     extraPortMappings:
       - containerPort: 443
         hostPort: 443
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 80
         hostPort: 80
+        listenAddress: "127.0.0.1"
         protocol: TCP
   - role: worker
