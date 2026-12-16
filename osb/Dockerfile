@@ -21,11 +21,12 @@ COPY --from=deps /usr/local/bin/uvicorn   /usr/local/bin/uvicorn
 # libzstd1 1.5.7+dfsg-1+deb13u1, CVE-2026-136270 (glibc, HIGH) in
 # libc6/libc-bin 2.41-12+deb13u6, and CVE-2026-107494 and CVE-2026-124709
 # (OpenSSL, HIGH) in libssl3t64/openssl/openssl-provider-legacy
-# 3.5.10-1~deb13u1, all newer than the pinned base carries.
+# 3.5.10-1~deb13u1, and CVE-2026-150246 (shadow-utils, HIGH) in
+# login.defs/passwd 1:4.17.5-0+deb13u1, all newer than the pinned base carries.
 # Drop each once a base digest bump brings it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade libpcre2-8-0 apt libapt-pkg7.0 zlib1g libzstd1 \
-      libc6 libc-bin libssl3t64 openssl openssl-provider-legacy \
+      libc6 libc-bin libssl3t64 openssl openssl-provider-legacy login.defs passwd \
  && rm -rf /var/lib/apt/lists/*
 COPY osb/ .
 # The broker's modules are plain files in /app, importable from any directory.
