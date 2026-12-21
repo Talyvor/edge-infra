@@ -321,16 +321,27 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # ghcr.io can resolve a just-pushed tag to its digest and still answer 404
+      # for that digest for a few seconds (run 50781264176: the arm64 index was
+      # pushed 22s before this step, 404 here, 200 an hour later). Retry the
+      # create, bounded, instead of failing the whole run on that lag.
       - name: Create multi-arch manifest
         id: merge
         run: |
           set -euo pipefail
-          docker buildx imagetools create \
-            --tag ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }} \
-            ${{ github.event_name != 'pull_request' && format('--tag ghcr.io/{0}/auth-service:latest', env.OWNER) || '' }} \
-            ${{ needs.version.outputs.release && format('--tag ghcr.io/{0}/auth-service:{1}', env.OWNER, needs.version.outputs.release) || '' }} \
-            ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }}-amd64 \
-            ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }}-arm64
+          for attempt in 1 2 3 4 5; do
+            if docker buildx imagetools create \
+              --tag ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }} \
+              ${{ github.event_name != 'pull_request' && format('--tag ghcr.io/{0}/auth-service:latest', env.OWNER) || '' }} \
+              ${{ needs.version.outputs.release && format('--tag ghcr.io/{0}/auth-service:{1}', env.OWNER, needs.version.outputs.release) || '' }} \
+              ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }}-amd64 \
+              ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }}-arm64; then
+              break
+            fi
+            [[ "$attempt" -lt 5 ]] || { echo "imagetools create failed 5 times"; exit 1; }
+            echo "imagetools create failed (attempt $attempt), retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
           digest="$(docker buildx imagetools inspect ghcr.io/${{ env.OWNER }}/auth-service:${{ github.sha }} --format '{{json .Manifest}}' | jq -r .digest)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for auth-service:${{ github.sha }}: '$digest'"; exit 1; }
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
