@@ -116,6 +116,29 @@ provenance() {
 	}'
 }
 
+# cosign_push <cosign args>... — cosign, run again when the registry answers
+# BLOB_UNKNOWN. ghcr.io has refused a manifest naming blobs it accepted seconds
+# before and served a minute later (MANIFEST_BLOB_UNKNOWN on the provenance .att,
+# 31 Dec 2026, B43.78), so a push is tried up to 4 times. Any other failure fails
+# at once. Run again, cosign re-reads the .sig or .att image and appends to it.
+RETRY_DELAY="${SUPPLY_CHAIN_RETRY_DELAY:-5}"
+cosign_push() {
+	local try out
+	out="$(mktemp)"
+	for try in 1 2 3 4; do
+		if cosign "$@" 2>&1 | tee "$out"; then
+			rm -f "$out"
+			return 0
+		fi
+		if [ "$try" = 4 ] || ! grep -q BLOB_UNKNOWN "$out"; then
+			rm -f "$out"
+			return 1
+		fi
+		echo "supply-chain: the registry does not know a blob it accepted yet; cosign $1 again in $((try * RETRY_DELAY))s" >&2
+		sleep $((try * RETRY_DELAY))
+	done
+}
+
 sign() { # image@sha256:<hex>
 	local ref="$1" tmp
 	[[ "$ref" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]] || die "sign takes <image>@sha256:<hex>, not '$ref' — a tag can move between the push and the signature"
@@ -123,17 +146,17 @@ sign() { # image@sha256:<hex>
 	need syft
 	need jq
 	tmp="$(mktemp -d)"
-	cosign sign --yes "$ref"
+	cosign_push sign --yes "$ref"
 	# The SBOM is the linux/amd64 variant's; the arm64 one is built from the same
 	# sources and dependency locks.
 	syft scan "registry:$ref" --platform linux/amd64 -o "spdx-json=$tmp/sbom.spdx.json"
-	cosign attest --yes --type spdxjson --predicate "$tmp/sbom.spdx.json" "$ref"
+	cosign_push attest --yes --type spdxjson --predicate "$tmp/sbom.spdx.json" "$ref"
 	provenance >"$tmp/provenance.json"
 	# The predicate type as a URI, not cosign's slsaprovenance1 shorthand: the
 	# shorthand re-encodes the predicate through cosign's own struct, which
 	# renames the spec's invocationId to invocationID. The URI keeps it verbatim,
 	# and verify-attestation --type slsaprovenance1 matches the same URI.
-	cosign attest --yes --type https://slsa.dev/provenance/v1 --predicate "$tmp/provenance.json" "$ref"
+	cosign_push attest --yes --type https://slsa.dev/provenance/v1 --predicate "$tmp/provenance.json" "$ref"
 	echo "signed $ref: signature, SPDX SBOM of $(jq '.packages | length' "$tmp/sbom.spdx.json") packages, SLSA v1 provenance"
 	rm -rf "$tmp"
 }

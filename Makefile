@@ -92,9 +92,11 @@ scan-images:
 	bash deploy/hack/image-scan.sh scan $(TAG)
 
 # A v<SemVer> git tag packages every chart at that version: the release version
-# script and its packaged-chart check, on a throwaway tag. Needs helm.
+# script and its packaged-chart check, on a throwaway tag. Needs helm. Then the
+# release's signing outlasting a registry that is slow to know a blob. Needs jq.
 release-version-test:
 	bash deploy/hack/release-version-test.sh
+	bash deploy/hack/supply-chain-test.sh
 
 # Cross-language integration test for the OSB -> data-plane translator: stands up
 # a throwaway Postgres with BOTH schemas and proves an OSB provision surfaces in
